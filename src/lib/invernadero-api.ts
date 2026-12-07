@@ -1,5 +1,6 @@
-// Sin NEXT_PUBLIC_API_URL se usa el backend de producción (Vercel no define la variable).
-const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'https://invernadero-backend-p4rl.onrender.com').replace(/\/+$/, '');
+// Sin NEXT_PUBLIC_API_URL el build de producción usa el backend de producción (Vercel no define la variable);
+// en `next dev` nunca se cae a producción: se usa el backend local.
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === 'production' ? 'https://invernadero-backend-p4rl.onrender.com' : 'http://localhost:3000')).replace(/\/+$/, '');
 
 export type CurrentReading = { sensor_id: number; dispositivo_id: number; dispositivo: string; zona_id: number | null; codigo: string; magnitud_codigo: string; magnitud: string; unidad: string; valor: number; fecha_hora: string };
 export type Alert = { id: string; tipo: string; nivel: string; mensaje: string; valor: number | null; limite: number | null; fechaHora: string; atendida: boolean; zona: { id: number; nombre: string } | null; sensor: { codigo: string; magnitud: { codigo: string; nombre: string; unidad: string } | null } | null };
