@@ -1,4 +1,5 @@
-const API_URL = 'https://invernadero-backend-p4rl.onrender.com';
+// Sin NEXT_PUBLIC_API_URL se usa el backend de producción (Vercel no define la variable).
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'https://invernadero-backend-p4rl.onrender.com').replace(/\/+$/, '');
 
 export type CurrentReading = { sensor_id: number; dispositivo_id: number; dispositivo: string; zona_id: number | null; codigo: string; magnitud_codigo: string; magnitud: string; unidad: string; valor: number; fecha_hora: string };
 export type Alert = { id: string; tipo: string; nivel: string; mensaje: string; valor: number | null; limite: number | null; fechaHora: string; atendida: boolean; zona: { id: number; nombre: string } | null; sensor: { codigo: string; magnitud: { codigo: string; nombre: string; unidad: string } | null } | null };
@@ -10,8 +11,9 @@ export type Device = { id: number; zona_id: number | null; nombre: string; mac: 
 export type Crop = { id: number; nombre: string; creado_en?: string; umbrales?: Threshold[] };
 export type Threshold = { variable: string; minimo: number; maximo: number };
 export type User = { id: number; nombre: string; correo: string; rol: 'admin' | 'operador' | 'visor'; activo: boolean; creado_en?: string };
-export type IrrigationState = { dispositivo_id: number; actuador_id: number; nombre: string; estado: string; comandos_pendientes: number; ultimo_comando: IrrigationCommand | null };
-export type IrrigationCommand = { id: string; dispositivo_id: number; actuador_id: number; accion: 'encender' | 'apagar'; duracion_seg: number | null; origen: string; estado: string; usuario_id: number | null; creado_en: string; confirmado_en: string | null };
+export type IrrigationState = { dispositivo_id: number; actuador_id: number; nombre: string; estado: string; comandos_pendientes: number; ultimo_comando: IrrigationCommand | null; duracion_max_seg?: number; caducidad_seg?: number };
+export type CommandState = 'pendiente' | 'enviado' | 'confirmado' | 'fallido';
+export type IrrigationCommand = { id: string; dispositivo_id: number; actuador_id: number; accion: 'encender' | 'apagar'; duracion_seg: number | null; origen: string; estado: CommandState; usuario_id: number | null; creado_en: string; confirmado_en: string | null };
 
 export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 

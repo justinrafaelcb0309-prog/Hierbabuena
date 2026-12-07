@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { assignCrop, createCrop, createDevice, createUser, deleteCrop, deleteDevice, deleteUser, getCrops, getDevices, getIrrigationHistory, getIrrigationState, getThresholds, getUsers, sendIrrigationCommand, setThresholds, updateCrop, updateDevice, updateUser, type Crop, type Device, type IrrigationCommand, type IrrigationState, type Threshold, type User } from '@/lib/invernadero-api';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { ApiError, assignCrop, createCrop, createDevice, createUser, deleteCrop, deleteDevice, deleteUser, getCrops, getDevices, getIrrigationHistory, getIrrigationState, getThresholds, getUsers, sendIrrigationCommand, setThresholds, updateCrop, updateDevice, updateUser, type CommandState, type Crop, type Device, type IrrigationCommand, type IrrigationState, type Threshold, type User } from '@/lib/invernadero-api';
 
 type Section = 'cultivos' | 'dispositivos' | 'usuarios' | 'riego';
 type Notice = { kind: 'ok' | 'error'; text: string } | null;
@@ -69,11 +69,114 @@ function UserRow({ user, onSave, onDelete }: { user: User; onSave: (patch: Parti
   return <tr><td>{user.nombre}<small>{user.correo} · ID {user.id}</small></td><td><select value={role} onChange={event => setRole(event.target.value as User['rol'])}><option value="admin">Admin</option><option value="operador">Operador</option><option value="visor">Visor</option></select></td><td><select value={active ? 'true' : 'false'} onChange={event => setActive(event.target.value === 'true')}><option value="true">Activo</option><option value="false">Bloqueado</option></select></td><td className="row-actions"><button className="button compact-button" onClick={() => onSave({ rol: role, activo: active })}>Guardar</button><button className="text-danger" onClick={onDelete}>Retirar</button></td></tr>;
 }
 
+const COMMAND_TEXT: Record<CommandState, string> = {
+  pendiente: 'En espera de que el ESP32 la recoja',
+  enviado: 'Entregada al ESP32; falta su confirmación',
+  confirmado: 'Confirmada por el ESP32',
+  fallido: 'No se ejecutó: el ESP32 la rechazó o caducó',
+};
+const ACTION_TEXT: Record<IrrigationCommand['accion'], string> = { encender: 'Encender', apagar: 'Apagar' };
+const ORIGIN_TEXT: Record<string, string> = { manual: 'Manual (desde la app)', automatico: 'Automático' };
+const commandText = (estado: string) => COMMAND_TEXT[estado as CommandState] ?? estado;
+const inFlight = (c: IrrigationCommand | null | undefined) => c?.estado === 'pendiente' || c?.estado === 'enviado';
+function timeAgo(iso: string) {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (Number.isNaN(s)) return '';
+  if (s < 60) return `hace ${s} s`;
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 172800) return `hace ${Math.floor(s / 3600)} h`;
+  return `hace ${Math.floor(s / 86400)} días`;
+}
+
 function Irrigation({ token }: { token: string }) {
-  const [devices, setDevices] = useState<Device[]>([]); const [deviceId, setDeviceId] = useState(''); const [state, setState] = useState<IrrigationState | null>(null); const [history, setHistory] = useState<IrrigationCommand[]>([]); const [duration, setDuration] = useState('60'); const [notice, setNotice] = useState<Notice>(null); const [busy, setBusy] = useState(false);
-  const load = useCallback(async (showFeedback = false) => { if (!deviceId) return false; try { const [current, commands] = await Promise.all([getIrrigationState(token, Number(deviceId)), getIrrigationHistory(token, Number(deviceId))]); setState(current); setHistory(commands); if (showFeedback) setNotice({ kind: 'ok', text: `Estado consultado: ${current.estado}. Hay ${current.comandos_pendientes} orden(es) pendiente(s) de confirmación del dispositivo.` }); return true; } catch (e) { setNotice({ kind: 'error', text: e instanceof Error ? e.message : 'No se pudo consultar el estado del riego.' }); return false; } }, [token, deviceId]);
-  useEffect(() => { getDevices(token).then(list => { setDevices(list); if (list.length) setDeviceId(String(list[0].id)); }).catch(e => setNotice({ kind: 'error', text: e instanceof Error ? e.message : 'No se pudieron consultar los dispositivos.' })); }, [token]);
-  useEffect(() => { void load(); }, [load]);
-  async function command(action: 'encender' | 'apagar') { if (!deviceId || !window.confirm(action === 'encender' ? '¿Enviar orden para encender el riego?' : '¿Enviar orden para apagar el riego?')) return; setBusy(true); try { const result = await sendIrrigationCommand(token, action, Number(deviceId), Number(duration)); const refreshed = await load(); const failed = /fall|error|rechaz/i.test(result.estado); setNotice({ kind: failed ? 'error' : 'ok', text: failed ? `El backend reportó un problema con la orden: ${result.estado}.` : `Orden para ${action === 'encender' ? 'encender' : 'apagar'} aceptada (${result.estado})${refreshed ? '. El estado físico se confirma cuando el dispositivo responda.' : '. No se pudo actualizar el estado en pantalla; vuelve a consultarlo en unos momentos.'}` }); } catch (e) { setNotice({ kind: 'error', text: e instanceof Error ? e.message : `No se pudo enviar la orden para ${action} el riego.` }); } finally { setBusy(false); } }
-  return <><NoticeLine notice={notice} /><section className="panel management-card irrigation-panel"><div className="card-title-row"><div><h2>Control de riego</h2><p className="chart-description">Las órdenes se encolan; el estado físico se actualiza cuando el dispositivo confirma.</p></div><label>Dispositivo<select value={deviceId} onChange={event => setDeviceId(event.target.value)}><option value="">Selecciona…</option>{devices.map(device => <option key={device.id} value={device.id}>{device.nombre} · ID {device.id}</option>)}</select></label></div>{state ? <div className="irrigation-state"><div><span>Actuador</span><strong>{state.nombre}</strong></div><div><span>Estado reportado</span><strong className={`state-${state.estado}`}>{state.estado}</strong></div><div><span>Órdenes pendientes</span><strong>{state.comandos_pendientes}</strong></div></div> : null}<div className="irrigation-controls"><label>Duración al encender (segundos)<input type="number" min="1" max="3600" value={duration} onChange={event => setDuration(event.target.value)} /></label><button className="button" disabled={!deviceId || busy} onClick={() => void command('encender')}>Encender riego</button><button className="button danger-button" disabled={!deviceId || busy} onClick={() => void command('apagar')}>Apagar riego</button><button className="secondary-button" disabled={!deviceId || busy} onClick={() => void load(true)}>Consultar estado actual</button></div></section><section className="panel management-card"><h2>Historial de órdenes</h2><div className="table-wrap"><table className="management-table"><thead><tr><th>Fecha</th><th>Orden</th><th>Duración</th><th>Estado</th><th>Origen</th></tr></thead><tbody>{history.map(command => <tr key={command.id}><td>{new Date(command.creado_en).toLocaleString('es-MX')}</td><td>{command.accion}</td><td>{command.duracion_seg ? `${command.duracion_seg}s` : '—'}</td><td>{command.estado}</td><td>{command.origen}</td></tr>)}</tbody></table>{!history.length ? <p className="empty-copy">No hay órdenes de riego registradas para este equipo.</p> : null}</div></section></>;
+  const [pumps, setPumps] = useState<Device[]>([]); const [withoutPump, setWithoutPump] = useState<Device[]>([]); const [discovered, setDiscovered] = useState(false);
+  const [deviceId, setDeviceId] = useState(''); const [state, setState] = useState<IrrigationState | null>(null); const [history, setHistory] = useState<IrrigationCommand[]>([]); const [notice, setNotice] = useState<Notice>(null); const [busy, setBusy] = useState(false);
+  const maxDuration = state?.duracion_max_seg ?? 5; const [duration, setDuration] = useState('5');
+  const lastRequest = useRef(0); const openRequests = useRef(0);
+
+  // Descubre qué dispositivos activos tienen una bomba: /riego/estado responde 404 cuando no hay actuador.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = (await getDevices(token)).filter(device => device.estado !== 'inactivo');
+        const results = await Promise.allSettled(list.map(device => getIrrigationState(token, device.id)));
+        if (cancelled) return;
+        const found: Device[] = []; const missing: Device[] = []; const failed: string[] = [];
+        results.forEach((result, i) => {
+          if (result.status === 'fulfilled') found.push(list[i]);
+          else if (result.reason instanceof ApiError && result.reason.status === 404) missing.push(list[i]);
+          else failed.push(list[i].nombre);
+        });
+        setPumps(found); setWithoutPump(missing); setDeviceId(found.length ? String(found[0].id) : '');
+        if (failed.length) setNotice({ kind: 'error', text: `No se pudo consultar el riego de: ${failed.join(', ')}.` });
+      } catch (e) { if (!cancelled) setNotice({ kind: 'error', text: e instanceof Error ? e.message : 'No se pudieron consultar los dispositivos.' }); }
+      finally { if (!cancelled) setDiscovered(true); }
+    })();
+    return () => { cancelled = true; };
+  }, [token]);
+
+  // Gana la consulta más reciente; los sondeos periódicos se saltan si ya hay una consulta abierta.
+  const load = useCallback(async (showFeedback = false, poll = false) => {
+    if (!deviceId || (poll && openRequests.current > 0)) return false;
+    const request = ++lastRequest.current; openRequests.current++;
+    try {
+      const [current, commands] = await Promise.all([getIrrigationState(token, Number(deviceId)), getIrrigationHistory(token, Number(deviceId))]);
+      if (request !== lastRequest.current) return false;
+      setState(current); setHistory(commands);
+      if (showFeedback) setNotice({ kind: 'ok', text: `Estado consultado. Hay ${current.comandos_pendientes} orden(es) sin confirmar por el ESP32.` });
+      return true;
+    } catch (e) { if (request === lastRequest.current) setNotice({ kind: 'error', text: e instanceof Error ? e.message : 'No se pudo consultar el estado del riego.' }); return false; }
+    finally { openRequests.current--; }
+  }, [token, deviceId]);
+
+  useEffect(() => { setState(null); setHistory([]); void load(); }, [load]);
+  // Mientras la última orden va en camino se consulta cada 2 s; si no, cada 15 s. Nunca con la pestaña oculta.
+  const waiting = inFlight(state?.ultimo_comando);
+  useEffect(() => {
+    if (!deviceId) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void load(false, true); }, waiting ? 2000 : 15000);
+    return () => window.clearInterval(timer);
+  }, [deviceId, load, waiting]);
+  useEffect(() => { setDuration(String(Math.min(5, maxDuration))); }, [maxDuration]);
+
+  const seconds = Number(duration);
+  const durationError = duration.trim() === '' || !Number.isInteger(seconds) || seconds < 1 || seconds > maxDuration ? `Escribe un número entero de 1 a ${maxDuration} segundos.` : null;
+
+  async function command(action: 'encender' | 'apagar') {
+    if (!deviceId) return;
+    if (action === 'encender') {
+      if (durationError) { setNotice({ kind: 'error', text: durationError }); return; }
+      if (!window.confirm('¿Enviar orden para encender el riego?')) return;
+    }
+    setBusy(true);
+    try {
+      const result = await sendIrrigationCommand(token, action, Number(deviceId), action === 'encender' ? seconds : undefined);
+      setState(current => current ? { ...current, ultimo_comando: result } : current);
+      await load();
+      setNotice({ kind: result.estado === 'fallido' ? 'error' : 'ok', text: `Orden para ${action} registrada: ${commandText(result.estado)}.` });
+    } catch (e) { setNotice({ kind: 'error', text: e instanceof Error ? e.message : `No se pudo enviar la orden para ${action} el riego.` }); }
+    finally { setBusy(false); }
+  }
+
+  const last = state?.ultimo_comando ?? null;
+  const pumpLabel = state ? (state.estado === 'encendido' ? 'Encendida' : state.estado === 'apagado' ? 'Apagada' : state.estado) : '';
+  return <><NoticeLine notice={notice} /><section className="panel management-card irrigation-panel">
+    <div className="card-title-row"><div><h2>Control de riego</h2><p className="chart-description">Las órdenes se encolan; el ESP32 las recoge y confirma si las ejecutó.</p></div>{pumps.length ? <label>Dispositivo<select value={deviceId} onChange={event => setDeviceId(event.target.value)}>{pumps.map(device => <option key={device.id} value={device.id}>{device.nombre} · ID {device.id}</option>)}</select></label> : null}</div>
+    {!discovered ? <p className="empty-copy">Buscando dispositivos con bomba…</p> : !pumps.length ? <p className="empty-copy">Ningún dispositivo activo tiene una bomba registrada. Registra el actuador en un dispositivo para poder enviar órdenes de riego.</p> : null}
+    {withoutPump.length ? <p className="chart-description">Sin bomba registrada: {withoutPump.map(device => `${device.nombre} (ID ${device.id})`).join(', ')}.</p> : null}
+    {state ? <div className="irrigation-state">
+      <div><span>Actuador</span><strong>{state.nombre}</strong><span>{state.comandos_pendientes} orden(es) sin confirmar</span></div>
+      <div><span>Bomba</span><strong className={`state-${state.estado}`}>{pumpLabel}</strong><span>Según la última confirmación del ESP32</span></div>
+      <div><span>Última orden</span>{last ? <><strong>{ACTION_TEXT[last.accion] ?? last.accion}{last.duracion_seg ? ` ${last.duracion_seg} s` : ''}</strong><span className={last.estado === 'fallido' ? 'state-error' : undefined}>{commandText(last.estado)}</span><span>{timeAgo(last.creado_en)}</span></> : <strong>—</strong>}</div>
+    </div> : null}
+    <div className="irrigation-controls">
+      <label>Duración al encender (segundos)<input type="number" min="1" max={maxDuration} step="1" value={duration} onChange={event => setDuration(event.target.value)} aria-invalid={!!durationError} /><span className={durationError ? 'state-error' : undefined} role={durationError ? 'alert' : undefined}>{durationError ?? `De 1 a ${maxDuration} segundos`}</span></label>
+      <button className="button" disabled={!deviceId || busy || waiting || !!durationError} onClick={() => void command('encender')}>Encender riego</button>
+      <button className="button danger-button" disabled={!deviceId} onClick={() => void command('apagar')}>Apagar riego</button>
+      <button className="secondary-button" disabled={!deviceId || busy} onClick={() => void load(true)}>Consultar estado actual</button>
+    </div>
+    {waiting ? <p className="chart-description">Hay una orden en camino; podrás encender de nuevo cuando el ESP32 responda.</p> : null}
+    <p className="chart-description">Con el firmware actual el riego físico está bloqueado: el ESP32 rechaza las órdenes de encendido y las verás como &apos;No se ejecutó&apos;.</p>
+  </section><section className="panel management-card"><h2>Historial de órdenes</h2><div className="table-wrap"><table className="management-table"><thead><tr><th>Fecha</th><th>Orden</th><th>Duración</th><th>Estado</th><th>Origen</th></tr></thead><tbody>{history.map(command => <tr key={command.id}><td>{new Date(command.creado_en).toLocaleString('es-MX')}</td><td>{ACTION_TEXT[command.accion] ?? command.accion}</td><td>{command.duracion_seg ? `${command.duracion_seg} s` : '—'}</td><td className={command.estado === 'fallido' ? 'state-error' : undefined}>{commandText(command.estado)}</td><td>{ORIGIN_TEXT[command.origen] ?? command.origen}</td></tr>)}</tbody></table>{!history.length ? <p className="empty-copy">No hay órdenes de riego registradas para este equipo.</p> : null}</div></section></>;
 }
