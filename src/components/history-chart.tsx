@@ -29,7 +29,6 @@ export function HistoryChart({ data, label, unit, compact = false }: { data: Cha
     return Number.isNaN(date.getTime()) ? period : new Intl.DateTimeFormat('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' }).format(date);
   };
   return <div className={`chart ${compact ? 'chart-compact' : 'chart-history'} ${expanded ? 'chart-expanded' : ''}`} onPointerLeave={() => { if (!pinned) setHover(null); }}>
-    {pinned ? <button type="button" className="chart-close" aria-label="Cerrar gráfica ampliada" onClick={() => setPinned(false)}>Cerrar</button> : null}
     {expanded ? <div className="chart-expanded-heading"><strong>{label}</strong><span>Unidad: {unit} · Eje horizontal: hora</span></div> : null}
     {data.length ? <>
       <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Gráfica de ${label} en ${unit}, promedios por hora`} onClick={() => setPinned(value => !value)} onPointerMove={event => {
